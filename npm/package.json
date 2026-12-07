@@ -19,7 +19,7 @@
     "test": "node --test"
   },
   "engines": {
-    "node": ">=18"
+    "node": "^24 || ^26"
   },
   "optionalDependencies": {
     "@alfpricot/gala-linux-x64": "0.0.0-development",
