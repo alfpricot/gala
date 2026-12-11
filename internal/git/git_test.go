@@ -339,6 +339,14 @@ func TestWritePath(t *testing.T) {
 	if err := gr.TagAnnotated("v2.0.0", "## 2.0.0 (2026-10-27)"); err != nil {
 		t.Fatal(err)
 	}
+	// The header starts with #, which git's default cleanup would strip.
+	msg, err := gr.Run("tag", "-l", "--format=%(contents)", "v2.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(msg); got != "## 2.0.0 (2026-10-27)" {
+		t.Errorf("tag message = %q, want the release header", got)
+	}
 
 	bare, _, err := fr.BareRemote("origin", "main")
 	if err != nil {

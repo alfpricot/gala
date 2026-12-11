@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -179,7 +180,7 @@ func TestTagFailureIsRolledBack(t *testing.T) {
 
 	opts, _, _ := testOptions(r, &captureRunner{})
 	opts.Git = faultGit{inner: opts.Git, override: func(_ git.Runner, _ string, args []string) (string, bool, error) {
-		if len(args) > 2 && args[0] == "tag" && args[1] == "-a" && args[2] == "cli/v1.0.1" {
+		if len(args) > 1 && args[0] == "tag" && args[1] == "-a" && slices.Contains(args, "cli/v1.0.1") {
 			return "", true, fmt.Errorf("tag creation refused")
 		}
 		return "", false, nil
