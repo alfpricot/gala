@@ -254,6 +254,26 @@ func TestGoModuleMajorVersionCheck(t *testing.T) {
 		mustContain(t, err.Error(), `goModule "."`, "the error names the module")
 	})
 
+	t.Run("undeclared root go.mod with another tagPrefix says nothing", func(t *testing.T) {
+		cfg := strings.SplitN(goModuleConfig, "\n[[goModule]]", 2)[0] + "tagPrefix = \"app-v\"\n"
+		r, _, cleanup := goModuleFixture(t, cfg, map[string]string{".": "example.com/grammars"})
+		defer cleanup()
+		if err := r.Tag("app-v1.0.0"); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.CommitFile("api.txt", "new\n", "feat!: drop the old node names"); err != nil {
+			t.Fatal(err)
+		}
+		opts, out, warn := testOptions(r, nil)
+		if err := Run(opts, ModePlan); err != nil {
+			t.Fatal(err)
+		}
+		mustContain(t, out.String(), "app-v2.0.0", "the plan reaches 2.0.0")
+		if warn.String() != "" {
+			t.Errorf("Go never reads an app-v tag, so there is nothing to warn about: %s", warn.String())
+		}
+	})
+
 	t.Run("undeclared root go.mod under 2.0 says nothing", func(t *testing.T) {
 		cfg := strings.SplitN(goModuleConfig, "\n[[goModule]]", 2)[0]
 		r, _, cleanup := goModuleFixture(t, cfg, map[string]string{".": "example.com/grammars"})
@@ -266,6 +286,26 @@ func TestGoModuleMajorVersionCheck(t *testing.T) {
 			t.Errorf("unexpected warning: %s", warn.String())
 		}
 	})
+}
+
+// TestGoModuleBehindAnExistingTag: a module whose reachable tags already go
+// past the next version still gets its tag, with a warning that @latest stays
+// on the higher one.
+func TestGoModuleBehindAnExistingTag(t *testing.T) {
+	r, _, cleanup := goModuleFixture(t, goModuleConfig, nestedModules)
+	defer cleanup()
+	if err := r.Tag("dataweave/v1.5.0"); err != nil {
+		t.Fatal(err)
+	}
+	opts, out, warn := testOptions(r, nil)
+	if err := Run(opts, ModePlan); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out.String(), "go module tags: dataweave/v0.1.0, raml/v0.1.0", "the plan still lists the tag")
+	mustContain(t, warn.String(), `goModule "dataweave" already has the tag dataweave/v1.5.0`, "the warning")
+	if strings.Contains(warn.String(), `goModule "raml"`) {
+		t.Errorf("raml has no higher tag: %s", warn.String())
+	}
 }
 
 // TestGoModuleTagAlreadyExists: a module tag that already exists stops the

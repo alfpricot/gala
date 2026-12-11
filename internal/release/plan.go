@@ -262,7 +262,7 @@ func (e *Engine) Plan(now time.Time) (*Plan, error) {
 	date := now.Format("2006-01-02")
 	plan := &Plan{Branch: e.branch, Date: date}
 	for i, s := range specs {
-		pkg, err := e.buildPackagePlan(s, anchors[i], bases[i], commitsByPkg[i], date, e.cfg.Kind == config.KindMonorepo)
+		pkg, err := e.buildPackagePlan(s, anchors[i], bases[i], commitsByPkg[i], date, e.cfg.Kind == config.KindMonorepo, tags)
 		if err != nil {
 			return nil, err
 		}
@@ -470,7 +470,7 @@ func (e *Engine) unionRange(anchors []string) ([]string, error) {
 	return []string{mb + "..HEAD"}, nil
 }
 
-func (e *Engine) buildPackagePlan(s spec, anchor string, base semver.Version, commits []commit.Commit, date string, monorepo bool) (*PackagePlan, error) {
+func (e *Engine) buildPackagePlan(s spec, anchor string, base semver.Version, commits []commit.Commit, date string, monorepo bool, existing []string) (*PackagePlan, error) {
 	pkg := &PackagePlan{
 		Name:      s.name,
 		Manager:   s.mgr,
@@ -533,7 +533,7 @@ func (e *Engine) buildPackagePlan(s spec, anchor string, base semver.Version, co
 		return nil, fmt.Errorf("package %q: %w", s.name, err)
 	}
 	if !monorepo {
-		tags, err := e.goModuleTags(pkg.NextTag, pkg.Next)
+		tags, err := e.goModuleTags(pkg.NextTag, pkg.Next, existing)
 		if err != nil {
 			return nil, err
 		}
@@ -546,10 +546,13 @@ func (e *Engine) buildPackagePlan(s spec, anchor string, base semver.Version, co
 // the tags they add: <dir>/v<version>, or plain v<version> for the root
 // module, leaving out a tag the app's own tag already is. A module path
 // without the /vN suffix the next major needs fails here, before anything is
-// written, because Go cannot resolve such a tag. A root go.mod the config does
-// not declare gets the same check as a warning only, so a repository that
-// never meant to publish it is not stopped.
-func (e *Engine) goModuleTags(appTag string, next semver.Version) ([]string, error) {
+// written, because Go cannot resolve such a tag. A module whose highest
+// reachable tag is already above the next version gets a warning, since Go
+// keeps resolving @latest to that higher tag. A root go.mod the config does
+// not declare gets the /vN check as a warning only, and only when the app's
+// own tag is the v<version> tag Go reads, so a repository that never meant to
+// publish it is not stopped.
+func (e *Engine) goModuleTags(appTag string, next semver.Version, existing []string) ([]string, error) {
 	declaredRoot := false
 	var tags []string
 	for _, dir := range e.cfg.GoModules {
@@ -559,11 +562,18 @@ func (e *Engine) goModuleTags(appTag string, next semver.Version) ([]string, err
 		if err := manager.CheckGoModuleVersion(filepath.Join(e.root, filepath.FromSlash(dir)), next); err != nil {
 			return nil, fmt.Errorf("goModule %q: %w", dir, err)
 		}
-		if tag := config.GoTagPrefix(dir) + next.String(); tag != appTag {
-			tags = append(tags, tag)
+		prefix := config.GoTagPrefix(dir)
+		tag := prefix + next.String()
+		if tag == appTag {
+			continue
+		}
+		tags = append(tags, tag)
+		if latest, v, _ := selectTag(existing, prefix); latest != "" && semver.Compare(v, next) > 0 {
+			e.opts.warnf("goModule %q already has the tag %s, above the %s this release creates, "+
+				"so `go get` keeps resolving @latest to %s", dir, latest, tag, latest)
 		}
 	}
-	if !declaredRoot && e.cfg.Manager != config.ManagerGo {
+	if !declaredRoot && e.cfg.Manager != config.ManagerGo && appTag == config.GoTagPrefix(".")+next.String() {
 		if _, err := os.Stat(filepath.Join(e.root, "go.mod")); err == nil {
 			if err := manager.CheckGoModuleVersion(e.root, next); err != nil {
 				e.opts.warnf("the root go.mod is not a declared [[goModule]], so gala does not enforce this: %v\n"+
