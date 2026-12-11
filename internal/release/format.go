@@ -41,6 +41,9 @@ func FormatPlan(p *Plan) string {
 			from = pkg.Base.String() + " (manifest)"
 		}
 		fmt.Fprintf(&b, "%s → %s (%s, from %s)\n", pkg.Name, pkg.NextTag, pkg.Bump, from)
+		if len(pkg.ModuleTags) > 0 {
+			fmt.Fprintf(&b, "  go module tags: %s\n", strings.Join(pkg.ModuleTags, ", "))
+		}
 
 		// The rendered entry minus its "##" header, indented under the block.
 		lines := strings.Split(pkg.Entry, "\n")
@@ -81,10 +84,7 @@ func FormatDryRun(e *Engine, p *Plan, allowPublish bool) string {
 	subject, _ := releaseCommit(e.cfg.Kind == config.KindMonorepo, due)
 	fmt.Fprintf(&b, "  would commit  %s (skip-ci marker in body)\n", subject)
 
-	var tags []string
-	for _, pkg := range due {
-		tags = append(tags, pkg.NextTag)
-	}
+	tags := allTags(due)
 	fmt.Fprintf(&b, "  would tag     %s\n", strings.Join(tags, ", "))
 	fmt.Fprintf(&b, "  would push    %s %s + %d tag%s (atomic)\n", e.cfg.Remote, e.branch, len(tags), plural(len(tags)))
 

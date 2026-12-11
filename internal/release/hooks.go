@@ -488,7 +488,8 @@ func (e *Engine) writeGitHubOutput(due []*PackagePlan) error {
 
 // appendGitHubOutput appends step outputs for a workflow: released, and when
 // a release happened, tag (the single tag of a one-package release), tags
-// (one per line), and version (an app's new version). An empty file writes
+// (one per line, an app's [[goModule]] tags included), and version (an app's
+// new version). An empty file writes
 // nothing.
 func appendGitHubOutput(file string, app bool, due []*PackagePlan) error {
 	if file == "" {
@@ -506,8 +507,8 @@ func appendGitHubOutput(file string, app bool, due []*PackagePlan) error {
 			fmt.Fprintf(&b, "version=%s\n", due[0].Next)
 		}
 		b.WriteString("tags<<GALA_TAGS\n")
-		for _, pkg := range due {
-			b.WriteString(pkg.NextTag + "\n")
+		for _, tag := range allTags(due) {
+			b.WriteString(tag + "\n")
 		}
 		b.WriteString("GALA_TAGS\n")
 	}

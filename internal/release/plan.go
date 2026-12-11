@@ -2,9 +2,8 @@ package release
 
 import (
 	"fmt"
-	"path"
+	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -115,12 +114,29 @@ type PackagePlan struct {
 	Bump      semver.Bump
 	Next      semver.Version
 	NextTag   string
-	Commits   []commit.Commit
-	Skipped   int
-	Due       bool
-	Reason    string
-	Header    string // changelog/tag header line
-	Entry     string // rendered changelog entry
+	// ModuleTags are the extra tags an app's [[goModule]] entries add at the
+	// release commit, beside NextTag; they get no GitHub Release of their own.
+	ModuleTags []string
+	Commits    []commit.Commit
+	Skipped    int
+	Due        bool
+	Reason     string
+	Header     string // changelog/tag header line
+	Entry      string // rendered changelog entry
+}
+
+// Tags is every tag the package's release creates: NextTag, then ModuleTags.
+func (p *PackagePlan) Tags() []string {
+	return append([]string{p.NextTag}, p.ModuleTags...)
+}
+
+// allTags is every tag a set of package releases creates, in order.
+func allTags(pkgs []*PackagePlan) []string {
+	var out []string
+	for _, pkg := range pkgs {
+		out = append(out, pkg.Tags()...)
+	}
+	return out
 }
 
 // Plan is the whole computed release.
@@ -309,27 +325,15 @@ func (e *Engine) specs() ([]spec, error) {
 	return specs, nil
 }
 
-// majorDirRe matches a Go major-version directory such as v2 or v10.
-var majorDirRe = regexp.MustCompile(`^v([2-9]|[1-9][0-9]+)$`)
-
 // defaultTagPrefix is the tag prefix a monorepo package gets when it sets
 // none. Go resolves a nested module's versions only from tags named
-// <subdir>/vX.Y.Z, so a go package defaults to its directory (and to plain "v"
-// for a module at the repository root); every other manager defaults to its
-// name. A trailing major-version directory (foo/v2) is dropped, because Go
-// maps module example.com/m/foo/v2 to tags foo/v2.x.y, not foo/v2/v2.x.y.
+// <subdir>/vX.Y.Z, so a go package defaults to config.GoTagPrefix of its
+// directory; every other manager defaults to its name.
 func defaultTagPrefix(mgr config.ManagerName, relDir, name string) string {
 	if mgr != config.ManagerGo {
 		return name + "/v"
 	}
-	dir := relDir
-	if base := path.Base(dir); majorDirRe.MatchString(base) {
-		dir = path.Dir(dir)
-	}
-	if dir == "." {
-		return "v"
-	}
-	return dir + "/v"
+	return config.GoTagPrefix(relDir)
 }
 
 // legacyPrefixError refuses to plan a go package whose existing tags use the
@@ -528,7 +532,46 @@ func (e *Engine) buildPackagePlan(s spec, anchor string, base semver.Version, co
 	if err := s.mgr.CheckVersion(s.absDir, pkg.Next); err != nil {
 		return nil, fmt.Errorf("package %q: %w", s.name, err)
 	}
+	if !monorepo {
+		tags, err := e.goModuleTags(pkg.NextTag, pkg.Next)
+		if err != nil {
+			return nil, err
+		}
+		pkg.ModuleTags = tags
+	}
 	return pkg, nil
+}
+
+// goModuleTags checks each [[goModule]] against the next version and returns
+// the tags they add: <dir>/v<version>, or plain v<version> for the root
+// module, leaving out a tag the app's own tag already is. A module path
+// without the /vN suffix the next major needs fails here, before anything is
+// written, because Go cannot resolve such a tag. A root go.mod the config does
+// not declare gets the same check as a warning only, so a repository that
+// never meant to publish it is not stopped.
+func (e *Engine) goModuleTags(appTag string, next semver.Version) ([]string, error) {
+	declaredRoot := false
+	var tags []string
+	for _, dir := range e.cfg.GoModules {
+		if dir == "." {
+			declaredRoot = true
+		}
+		if err := manager.CheckGoModuleVersion(filepath.Join(e.root, filepath.FromSlash(dir)), next); err != nil {
+			return nil, fmt.Errorf("goModule %q: %w", dir, err)
+		}
+		if tag := config.GoTagPrefix(dir) + next.String(); tag != appTag {
+			tags = append(tags, tag)
+		}
+	}
+	if !declaredRoot && e.cfg.Manager != config.ManagerGo {
+		if _, err := os.Stat(filepath.Join(e.root, "go.mod")); err == nil {
+			if err := manager.CheckGoModuleVersion(e.root, next); err != nil {
+				e.opts.warnf("the root go.mod is not a declared [[goModule]], so gala does not enforce this: %v\n"+
+					"  `go get` cannot resolve the %s tag; declare [[goModule]] path = \".\" to make this an error", err, appTag)
+			}
+		}
+	}
+	return tags, nil
 }
 
 func (e *Engine) driftError(s spec, tag string, mv semver.Version) error {

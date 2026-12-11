@@ -147,27 +147,27 @@ func (e *Engine) checkIgnored(due []*PackagePlan) error {
 // remote and never fetched, is invisible to it; creating the tag, or pushing
 // it, would then fail after the release commit was made.
 func (e *Engine) checkTags(due []*PackagePlan) error {
-	for _, pkg := range due {
-		local, err := e.repo.HasTag(pkg.NextTag)
+	for _, tag := range allTags(due) {
+		local, err := e.repo.HasTag(tag)
 		if err != nil {
-			return fmt.Errorf("cannot check whether tag %s exists: %w", pkg.NextTag, err)
+			return fmt.Errorf("cannot check whether tag %s exists: %w", tag, err)
 		}
 		if local {
 			return fmt.Errorf("tag %s already exists locally but is not reachable from HEAD, so the plan did not see it — "+
 				"inspect it (git show %s); if it is stale, delete it locally (git tag -d %s) and on the remote "+
 				"if it is there too (git push %s --delete %s), since a CI checkout fetches remote tags again "+
 				"on every run; otherwise merge the commit it points at into %s",
-				pkg.NextTag, pkg.NextTag, pkg.NextTag, e.cfg.Remote, pkg.NextTag, e.branch)
+				tag, tag, tag, e.cfg.Remote, tag, e.branch)
 		}
-		remoteSHA, err := e.repo.LsRemote(e.cfg.Remote, "refs/tags/"+pkg.NextTag)
+		remoteSHA, err := e.repo.LsRemote(e.cfg.Remote, "refs/tags/"+tag)
 		if err != nil {
 			return fmt.Errorf("cannot read tag %s from remote %q — the push would fail after local writes: %w",
-				pkg.NextTag, e.cfg.Remote, err)
+				tag, e.cfg.Remote, err)
 		}
 		if remoteSHA != "" {
 			return fmt.Errorf("tag %s already exists on remote %q but this checkout does not have it, so the plan did not see it — "+
 				"fetch it and merge the branch it belongs to (git fetch %s --tags), "+
-				"or delete the remote tag if it is stale", pkg.NextTag, e.cfg.Remote, e.cfg.Remote)
+				"or delete the remote tag if it is stale", tag, e.cfg.Remote, e.cfg.Remote)
 		}
 	}
 	return nil
