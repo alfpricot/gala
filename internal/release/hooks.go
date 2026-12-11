@@ -75,14 +75,11 @@ func (e *Engine) scopes(due []*PackagePlan) []scope {
 	return append(out, scope{dir: e.root, hooks: e.cfg.Hooks, env: hookEnv(due, single)})
 }
 
-// hookEnv is what a hook command learns about the release: GALA_TAGS always,
-// and the package's name, versions, and tag when the scope is one package.
+// hookEnv is what a hook command learns about the release: GALA_TAGS (every
+// tag the release creates, an app's [[goModule]] tags included) always, and
+// the package's name, versions, and tag when the scope is one package.
 func hookEnv(due []*PackagePlan, pkg *PackagePlan) []string {
-	tags := make([]string, 0, len(due))
-	for _, p := range due {
-		tags = append(tags, p.NextTag)
-	}
-	env := []string{"GALA_TAGS=" + strings.Join(tags, " ")}
+	env := []string{"GALA_TAGS=" + strings.Join(allTags(due), " ")}
 	if pkg != nil {
 		env = append(env,
 			"GALA_PACKAGE="+pkg.Name,
