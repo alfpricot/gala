@@ -6,7 +6,7 @@ Please don't open a public issue. Use [private vulnerability reporting](https://
 
 ## Scope
 
-The `gala` binary and the workflows in this repository.
+The `gala` binary, the `@alfpricot/gala` npm packages, and the workflows in this repository.
 
 ## Supported versions
 

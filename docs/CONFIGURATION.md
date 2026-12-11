@@ -35,7 +35,7 @@ path = "packages/cli"    # declared after core because it depends on core
 A go package with no `tagPrefix` is tagged `<path>/vX.Y.Z` (plain `vX.Y.Z` at the repository root), because Go resolves a nested module's versions only from tags named after its directory. Earlier versions of gala used `<name>/v`; when a go package has tags under that old prefix and none under the new one, gala refuses to plan it and names both prefixes. Set `tagPrefix = "<name>/v"` to keep versioning from the existing tags, or tag the same commit with a `<path>/vX.Y.Z` tag to continue under the new prefix.
 
 ```toml
-# monorepo with several ecosystems: each package can override the manager,
+# monorepo with several package managers: each package can override the manager,
 # the publish setting, and add its own version files and hooks
 kind = "monorepo"
 manager = "cargo"
@@ -67,7 +67,7 @@ pattern = '__version__ = "([^"]+)"'
 | Key | Default | Notes |
 | --- | --- | --- |
 | `kind` | required | `app` or `monorepo` |
-| `manager` | required | one of `go`, `npm`, `cargo`, `pypi`, `nuget`, `none` (see [Other ecosystems](#other-ecosystems)); in a monorepo it's the default for every package, and it can be left out when every `[[package]]` sets its own |
+| `manager` | required | one of `go`, `npm`, `cargo`, `pypi`, `nuget`, `none` (see [Other package managers](#other-package-managers)); in a monorepo it's the default for every package, and it can be left out when every `[[package]]` sets its own |
 | `publish` | `false` | off by default: without it, a release stops after the GitHub Release; in a monorepo it's the default for every package |
 | `minorOnZero` | `false` | by default a breaking change on a 0.x version releases `1.0.0`; `true` makes it bump the minor; no effect from `1.0.0` on; in a monorepo it's the default for every package |
 | `githubRelease` | `true` | needs `GITHUB_TOKEN` or `GH_TOKEN`; with no token, or on a non-GitHub remote, gala warns and skips it |
@@ -133,7 +133,7 @@ pattern = '^(\S+)'
 
 `preRelease` and `postBump` are lists of commands. Top-level commands run from the repository root. A `[[package]]`'s own commands run from its directory, and only when that package releases. Package commands run first, in declaration order, then the top-level ones, and gala stops at the first failure.
 
-Commands run directly, not through a shell: words split on spaces, quotes group a word with spaces in it, and nothing is expanded. Use a package script (`npm run …`, `make …`, `just …`) or a checked-in script for anything that needs a pipe, `cd`, or a variable. The preflight resolves each command's program the way the run will: a bare name on `PATH`, or a path like `./tools/gen.sh` relative to where the command runs, which on Windows also tries the `PATHEXT` extensions (`./scripts/build` finds `build.cmd`) and elsewhere must be executable.
+Commands run directly, not through a shell: words split on spaces, quotes group a word with spaces in it, and nothing is expanded. Use a package script (`npm run …`, `make …`, `just …`) or a checked-in script for anything that needs a pipe, `cd`, or a variable. The preflight resolves each command's program the way the run will: a bare name is looked up on `PATH`, and a path like `./tools/gen.sh` is relative to where the command runs. On Windows a path also tries the `PATHEXT` extensions (`./scripts/build` finds `build.cmd`); elsewhere the file must be executable.
 
 On Windows, a program that resolves to a `.cmd` or `.bat` file (`npm`, `npx`, and `pnpm` are batch shims) runs through `cmd.exe`, which would expand `%VAR%` and treat `&`, `|`, `<`, `>`, and `^` as operators. To keep the promise that nothing is expanded, the preflight refuses such a command when an argument contains any of those characters or a double quote; move that logic into a package script or a checked-in script. Windows also starts only files whose extension is in `PATHEXT` (`.exe`, `.cmd`, `.bat`), so the preflight refuses a path-named `./gen.ps1` or `./gen.sh` there; name the interpreter as the program instead, such as `pwsh -File ./gen.ps1`. Neither rule applies on Linux or macOS.
 
@@ -155,7 +155,7 @@ Each command gets these environment variables:
 
 `GALA_TAGS` is always set. The other four are set for a package's own commands, and for top-level commands when exactly one package releases (always, for an app).
 
-A command inherits the rest of gala's environment, with two removals. Every `GALA_*` variable from the parent process is dropped first, so a workflow that sets `GALA_VERSION` to pin the gala tool's own version never hands a hook a plausible-looking but wrong release version; pin the tool under another name. `GITHUB_TOKEN` and `GH_TOKEN` are dropped too, because hooks run third-party code (`npx`, a generator) that has no need of them. A hook that does call the GitHub API needs the token passed under another name in the workflow, such as `HOOK_GITHUB_TOKEN`.
+A command inherits the rest of gala's environment, with two removals. Every `GALA_*` variable from the parent process is dropped first. A workflow that sets `GALA_VERSION` to pin the gala tool's own version would otherwise hand a hook a plausible-looking but wrong release version, so pin the tool under another name. `GITHUB_TOKEN` and `GH_TOKEN` are dropped too, because hooks run third-party code (`npx`, a generator) that has no need of them. A hook that does call the GitHub API needs the token passed under another name in the workflow, such as `HOOK_GITHUB_TOKEN`.
 
 A command's output is printed as it runs, indented under the command, so a slow generator shows progress instead of staying silent until it exits. Set `hookTimeout` to stop a hung command (`hookTimeout = "10m"`): gala stops the command's own process and the release fails the same way a failing command does, with nothing committed. Programs the command started (the node and native processes behind `npx` or `npm run`) are not stopped with it and may keep running and writing files, so check for them before running `git restore` or releasing again. The default is no limit, so a hung command runs until the CI job's own timeout.
 
@@ -215,7 +215,7 @@ path = "raml"        # raml/go.mod, tagged raml/vX.Y.Z
 - The `tags` [workflow output](#workflow-outputs) and the `GALA_TAGS` hook variable list the module tags after the app's tag; `tag`, `version`, and `GALA_TAG` keep the app's own values. `gala release --resume` checks that the module tags at `HEAD` are on the remote too, and warns about a declared module whose tag is not at `HEAD`.
 - A workflow triggered by `push: tags: ["v*"]` does not run for `dataweave/v1.2.3`, because `*` does not match `/`. A tag ruleset that blocks `v*` does not cover the module tags either; widen it to `*/v*` if they should be protected, and give the release's push the same bypass there.
 
-## Other ecosystems
+## Other package managers
 
 `manager = "none"` releases a project gala has no adapter for: Maven or Gradle, a Ruby gem, a PHP or Swift package, a Dart package, a Helm chart, a documentation site. There is no manifest to write and nothing to publish. The version lives in the tags and in the version files you list, usually with a `pattern`:
 
@@ -234,9 +234,9 @@ pattern = '(?m)^version=(\S+)$'
 
 ## Choosing a layout
 
-- **One version, one tag:** use `kind = "app"`. List every other file that carries the version as a `[[versionFile]]`, whatever its ecosystem; a Cargo virtual workspace keeps the shared version in `[workspace.package]`.
+- **One version, one tag:** use `kind = "app"`. List every other file that carries the version as a `[[versionFile]]`, whatever its format; a Cargo virtual workspace keeps the shared version in `[workspace.package]`.
 - **One version, Go modules in subdirectories:** use `kind = "app"` and list each module as a `[[goModule]]`, so it is tagged `<dir>/vX.Y.Z` with the shared version.
-- **Independent versions and tags per package:** use `kind = "monorepo"` with one `[[package]]` each, setting `manager` per package when the ecosystems differ. A package's commits are the ones that touch its directory.
+- **Independent versions and tags per package:** use `kind = "monorepo"` with one `[[package]]` each, setting `manager` per package when the package managers differ. A package's commits are the ones that touch its directory.
 - **Generated files that embed the version:** regenerate them with `postBump` and list them in `postBumpPaths`, at the top level or on the package that owns them.
 
 ## Workflow outputs
@@ -250,9 +250,9 @@ When `GITHUB_OUTPUT` is set, `gala release` appends step outputs for the job:
 | `version` | `kind = "app"` released | the new version, such as `1.2.3` |
 | `tags` | a release happened | every pushed tag, one per line, an app's `[[goModule]]` tags after its own |
 
-The release outputs are written as soon as the atomic push succeeds, so a later failure (the GitHub Release or a publish) still reports the tags that exist; a run that stops before the push writes `released=false`. `gala release --resume` writes the same outputs again for the tags at `HEAD` (only the `--package` ones in a monorepo) once it has confirmed they are on the remote, before it creates releases or publishes, so a step that dispatches on `released == 'true'` runs again for a release the failed run already reported: make the dispatched workflow safe to repeat, or keep resume out of a job that has such a step. A failure to write `GITHUB_OUTPUT` only warns and never changes the exit code. `plan` and `--dry-run` write nothing.
+The release outputs are written as soon as the atomic push succeeds, so a later failure (the GitHub Release or a publish) still reports the tags that exist; a run that stops before the push writes `released=false`. `gala release --resume` writes the same outputs again for the tags at `HEAD` (only the `--package` ones in a monorepo). It does that once it has confirmed the tags are on the remote, before it creates releases or publishes. A step that dispatches on `released == 'true'` therefore runs again for a release the failed run already reported, so make the dispatched workflow safe to repeat, or keep resume out of a job that has such a step. A failure to write `GITHUB_OUTPUT` only warns and never changes the exit code. `plan` and `--dry-run` write nothing.
 
-The example below dispatches a publish workflow for an app's single tag. `gh` in Actions needs a token in `GH_TOKEN`, and the job needs `actions: write` permission to dispatch. A monorepo release that pushes several tags sets no `tag`, so the step also checks it is not empty; loop over `tags` instead to dispatch one run per package. The condition starts with `!cancelled()` because a step with no status function gets an implicit `success()`, which would skip the dispatch when gala exits non-zero after the push (a GitHub Release or publish failure) even though the tags exist and nothing else would dispatch them.
+The example below dispatches a publish workflow for an app's single tag. `gh` in Actions needs a token in `GH_TOKEN`, and the job needs `actions: write` permission to dispatch. A monorepo release that pushes several tags sets no `tag`, so the step also checks it is not empty; loop over `tags` instead to dispatch one run per package. The condition starts with `!cancelled()` because a step with no status function gets an implicit `success()`. That would skip the dispatch when gala exits non-zero after the push (a GitHub Release or publish failure), even though the tags exist and nothing else would dispatch them.
 
 ```yaml
 - id: gala
