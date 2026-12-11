@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0 (2026-12-11)
+
+### Features
+
+* **release:** tag nested Go modules in an app release (#31) (#30)
+* add minorOnZero to keep breaking changes on 0.x (#28)
+
+### Bug Fixes
+
+* **git:** keep the release header in annotated tag messages (#33) (#32)
+
 ## 1.0.0 (2026-11-14)
 
 ### Breaking Changes
