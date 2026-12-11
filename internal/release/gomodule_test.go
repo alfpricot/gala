@@ -285,7 +285,10 @@ func TestGoModuleTagAlreadyExists(t *testing.T) {
 	if err == nil {
 		t.Fatal("an existing module tag must stop the release")
 	}
-	mustContain(t, err.Error(), "tag raml/v0.1.0 already exists", "the error names the tag")
+	mustContain(t, err.Error(), "go module tag raml/v0.1.0 already exists locally", "the error names the tag")
+	if strings.Contains(err.Error(), "not reachable") {
+		t.Errorf("a module tag at HEAD must not be called unreachable: %v", err)
+	}
 	if after, _ := r.HeadSHA(); after != before {
 		t.Error("the release committed before refusing")
 	}

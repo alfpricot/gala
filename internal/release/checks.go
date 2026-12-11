@@ -145,9 +145,19 @@ func (e *Engine) checkIgnored(due []*PackagePlan) error {
 // checkTags refuses a release whose next tag already exists. The plan reads
 // only tags merged into HEAD, so a tag on an unreachable commit, or on the
 // remote and never fetched, is invisible to it; creating the tag, or pushing
-// it, would then fail after the release commit was made.
+// it, would then fail after the release commit was made. An app's
+// [[goModule]] tags are checked too; the plan never reads those, so one of
+// them existing says nothing about reachability and gets its own message.
 func (e *Engine) checkTags(due []*PackagePlan) error {
-	for _, tag := range allTags(due) {
+	for _, pkg := range due {
+		for _, tag := range pkg.ModuleTags {
+			if err := e.checkModuleTag(tag); err != nil {
+				return err
+			}
+		}
+	}
+	for _, pkg := range due {
+		tag := pkg.NextTag
 		local, err := e.repo.HasTag(tag)
 		if err != nil {
 			return fmt.Errorf("cannot check whether tag %s exists: %w", tag, err)
@@ -171,6 +181,33 @@ func (e *Engine) checkTags(due []*PackagePlan) error {
 		}
 	}
 	return nil
+}
+
+// checkModuleTag refuses a [[goModule]] tag that already exists locally or on
+// the remote. Go reads such a tag as a published module version, so the
+// message never suggests deleting it without checking first.
+func (e *Engine) checkModuleTag(tag string) error {
+	local, err := e.repo.HasTag(tag)
+	if err != nil {
+		return fmt.Errorf("cannot check whether tag %s exists: %w", tag, err)
+	}
+	where := "locally"
+	if !local {
+		remoteSHA, err := e.repo.LsRemote(e.cfg.Remote, "refs/tags/"+tag)
+		if err != nil {
+			return fmt.Errorf("cannot read tag %s from remote %q — the push would fail after local writes: %w",
+				tag, e.cfg.Remote, err)
+		}
+		if remoteSHA == "" {
+			return nil
+		}
+		where = fmt.Sprintf("on remote %q", e.cfg.Remote)
+	}
+	return fmt.Errorf("go module tag %s already exists %s, so this release cannot create it — "+
+		"the module already has a version the app's next version would reuse; "+
+		"inspect it (git show %s) and, only if it was never fetched by anyone, delete it locally (git tag -d %s) "+
+		"and on the remote (git push %s --delete %s); otherwise drop that [[goModule]] entry until the app's version passes it",
+		tag, where, tag, tag, e.cfg.Remote, tag)
 }
 
 func (e *Engine) checkRemote() error {
