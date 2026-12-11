@@ -133,26 +133,24 @@ func (e *Engine) execute(plan *Plan, publish bool) error {
 	e.note("commit  %s", subject)
 
 	// Step 7: annotated tags, one per released package, message = the entry's
-	// header lines.
+	// header lines. An app's [[goModule]] tags carry the same message.
 	var created []string
 	for _, pkg := range due {
-		if err := e.repo.TagAnnotated(pkg.NextTag, pkg.Header); err != nil {
-			return e.abortLocal(fmt.Errorf("cannot tag %s: %w", pkg.NextTag, err), startSHA, created)
+		for _, tag := range pkg.Tags() {
+			if err := e.repo.TagAnnotated(tag, pkg.Header); err != nil {
+				return e.abortLocal(fmt.Errorf("cannot tag %s: %w", tag, err), startSHA, created)
+			}
+			created = append(created, tag)
+			e.note("tag     %s", tag)
 		}
-		created = append(created, pkg.NextTag)
-		e.note("tag     %s", pkg.NextTag)
 	}
 
 	// Step 8: one atomic push — branch and tags land together or not at all.
-	refs := make([]string, 0, len(due)+1)
-	refs = append(refs, e.branch)
-	for _, pkg := range due {
-		refs = append(refs, pkg.NextTag)
-	}
+	refs := append([]string{e.branch}, created...)
 	if err := e.repo.PushAtomic(e.cfg.Remote, refs...); err != nil {
 		return e.afterRejectedPush(err, startSHA, created, due, publish)
 	}
-	e.note("push    %s → %s (%d tag%s, atomic)", e.branch, e.cfg.Remote, len(due), plural(len(due)))
+	e.note("push    %s → %s (%d tag%s, atomic)", e.branch, e.cfg.Remote, len(created), plural(len(created)))
 
 	// The tags exist remotely from here on, so the workflow outputs say so
 	// even if a later step fails.

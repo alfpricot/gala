@@ -75,14 +75,11 @@ func (e *Engine) scopes(due []*PackagePlan) []scope {
 	return append(out, scope{dir: e.root, hooks: e.cfg.Hooks, env: hookEnv(due, single)})
 }
 
-// hookEnv is what a hook command learns about the release: GALA_TAGS always,
-// and the package's name, versions, and tag when the scope is one package.
+// hookEnv is what a hook command learns about the release: GALA_TAGS (every
+// tag the release creates, an app's [[goModule]] tags included) always, and
+// the package's name, versions, and tag when the scope is one package.
 func hookEnv(due []*PackagePlan, pkg *PackagePlan) []string {
-	tags := make([]string, 0, len(due))
-	for _, p := range due {
-		tags = append(tags, p.NextTag)
-	}
-	env := []string{"GALA_TAGS=" + strings.Join(tags, " ")}
+	env := []string{"GALA_TAGS=" + strings.Join(allTags(due), " ")}
 	if pkg != nil {
 		env = append(env,
 			"GALA_PACKAGE="+pkg.Name,
@@ -488,7 +485,8 @@ func (e *Engine) writeGitHubOutput(due []*PackagePlan) error {
 
 // appendGitHubOutput appends step outputs for a workflow: released, and when
 // a release happened, tag (the single tag of a one-package release), tags
-// (one per line), and version (an app's new version). An empty file writes
+// (one per line, an app's [[goModule]] tags included), and version (an app's
+// new version). An empty file writes
 // nothing.
 func appendGitHubOutput(file string, app bool, due []*PackagePlan) error {
 	if file == "" {
@@ -506,8 +504,8 @@ func appendGitHubOutput(file string, app bool, due []*PackagePlan) error {
 			fmt.Fprintf(&b, "version=%s\n", due[0].Next)
 		}
 		b.WriteString("tags<<GALA_TAGS\n")
-		for _, pkg := range due {
-			b.WriteString(pkg.NextTag + "\n")
+		for _, tag := range allTags(due) {
+			b.WriteString(tag + "\n")
 		}
 		b.WriteString("GALA_TAGS\n")
 	}

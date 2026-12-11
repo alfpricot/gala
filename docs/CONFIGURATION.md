@@ -1,6 +1,6 @@
 # Configuration
 
-Every `gala.toml` key with its default, monorepo examples (including one that mixes ecosystems), extra version files, hook commands, Cargo workspaces, Python projects, choosing a layout, and workflow outputs.
+Every `gala.toml` key with its default, monorepo examples (including one that mixes package managers), extra version files, hook commands, Cargo workspaces, Python projects, Go modules in an app, choosing a layout, and workflow outputs.
 
 Put `gala.toml` or `.gala.toml` at the repository root. You need exactly one of them: if both exist, gala reports an error rather than picking one. `--config` overrides the lookup. A key gala doesn't recognize is a hard error, so a typo can't quietly leave you on the default.
 
@@ -78,6 +78,7 @@ pattern = '__version__ = "([^"]+)"'
 | `remote` | `"origin"` | used for the push and to work out the owner and repo |
 | `[[package]]` | none | monorepo only: two packages may not share a `tagPrefix`, or use prefixes where one extends the other with a digit; `path` is required; `name`, `tagPrefix`, `manager`, `publish`, `minorOnZero`, `preRelease`, `postBump`, `postBumpPaths`, and `[[package.versionFile]]` are optional; declaration order is publish order |
 | `[[versionFile]]` | none | app only (a monorepo package uses `[[package.versionFile]]`): more files that carry the release version; see [Extra version files](#extra-version-files) |
+| `[[goModule]]` | none | app only (a monorepo declares a Go module as a `[[package]]` with `manager = "go"`): Go modules the app carries besides its manager, each tagged at the release commit; see [Go modules in an app](#go-modules-in-an-app) |
 | `hookTimeout` | none | a Go duration such as `"10m"`: a `preRelease` or `postBump` command still running after that long has its own process stopped and the release fails; see [Hook commands](#hook-commands) |
 | `preRelease` | `[]` | commands run after the preflights and before any write; see [Hook commands](#hook-commands) |
 | `postBump` | `[]` | commands run after the version writes and before staging |
@@ -191,6 +192,29 @@ A workspace member that isn't part of the release (it isn't a released manifest 
 
 For `manager = "pypi"`, gala reads and writes `[project] version` in `pyproject.toml`, or `[tool.poetry] version` for a Poetry project that keeps its metadata there. A version with no static value (`dynamic = ["version"]` and no `[tool.poetry] version`), or one owned by an enabled `[tool.poetry-dynamic-versioning]` plugin, is refused at plan time; declare a static version and list any module that repeats it (`__init__.py`, `_version.py`) as a version file with a `pattern`. `uv.lock` is refreshed with `uv lock` when it exists; `poetry.lock` doesn't record the project's own version, so it needs no refresh.
 
+## Go modules in an app
+
+Go reads a module's versions from its tags: `vX.Y.Z` for a module at the repository root, and `<dir>/vX.Y.Z` for a module in a subdirectory. An app whose manager is not `go` but which also ships Go modules lists them, so every release tags each one with the app's version:
+
+```toml
+kind = "app"
+manager = "cargo"
+
+[[goModule]]
+path = "dataweave"   # dataweave/go.mod, tagged dataweave/vX.Y.Z
+
+[[goModule]]
+path = "raml"        # raml/go.mod, tagged raml/vX.Y.Z
+```
+
+- `path` is relative to the repository root and must hold a `go.mod`. `path = "."` is the root module, tagged `v<version>`; with the default `tagPrefix = "v"` that is the app's own tag, so no second tag is made. A trailing major-version directory is dropped from the tag name, as for a monorepo go package: `dataweave/v2` is tagged `dataweave/v2.0.0`.
+- The module tags are annotated with the app's changelog header, created at the release commit, and pushed in the same atomic push as the app's tag, so they all land or none do. They get no GitHub Release; the app's tag has the one release for that version.
+- From major 2 on, Go resolves a tag only when the module path ends in `/v<major>`. gala checks each declared module against the next version at plan time and refuses the release, before anything is written, when its `go.mod` does not match. Rename the module (and its imports) in a commit before the release that crosses the major.
+- An app whose manager is not `go`, whose own tag is the `v<version>` tag Go reads (the default `tagPrefix`), and that has a root `go.mod` it does not declare gets the same check as a warning only, since gala cannot tell whether the module is meant to be fetched. Declare `path = "."` to make it an error.
+- Go resolves `@latest` to a module's highest version. When a declared module already has a reachable tag above the version this release gives it (`dataweave/v1.5.0` while the app is releasing 1.3.0), the release still creates the tag and gala warns that `@latest` stays on the higher one. A module tag that already exists at exactly the next version stops the release before anything is written.
+- The `tags` [workflow output](#workflow-outputs) and the `GALA_TAGS` hook variable list the module tags after the app's tag; `tag`, `version`, and `GALA_TAG` keep the app's own values. `gala release --resume` checks that the module tags at `HEAD` are on the remote too, and warns about a declared module whose tag is not at `HEAD`.
+- A workflow triggered by `push: tags: ["v*"]` does not run for `dataweave/v1.2.3`, because `*` does not match `/`. A tag ruleset that blocks `v*` does not cover the module tags either; widen it to `*/v*` if they should be protected, and give the release's push the same bypass there.
+
 ## Other ecosystems
 
 `manager = "none"` releases a project gala has no adapter for: Maven or Gradle, a Ruby gem, a PHP or Swift package, a Dart package, a Helm chart, a documentation site. There is no manifest to write and nothing to publish. The version lives in the tags and in the version files you list, usually with a `pattern`:
@@ -211,6 +235,7 @@ pattern = '(?m)^version=(\S+)$'
 ## Choosing a layout
 
 - **One version, one tag:** use `kind = "app"`. List every other file that carries the version as a `[[versionFile]]`, whatever its ecosystem; a Cargo virtual workspace keeps the shared version in `[workspace.package]`.
+- **One version, Go modules in subdirectories:** use `kind = "app"` and list each module as a `[[goModule]]`, so it is tagged `<dir>/vX.Y.Z` with the shared version.
 - **Independent versions and tags per package:** use `kind = "monorepo"` with one `[[package]]` each, setting `manager` per package when the ecosystems differ. A package's commits are the ones that touch its directory.
 - **Generated files that embed the version:** regenerate them with `postBump` and list them in `postBumpPaths`, at the top level or on the package that owns them.
 
@@ -221,9 +246,9 @@ When `GITHUB_OUTPUT` is set, `gala release` appends step outputs for the job:
 | Output | When | Value |
 | --- | --- | --- |
 | `released` | every `gala release` run, including `--resume` | `true` once the tags are pushed, `false` when nothing was due or the run failed before the push |
-| `tag` | exactly one tag pushed | that tag, such as `v1.2.3` |
+| `tag` | exactly one package released (any app release) | its tag, such as `v1.2.3`; an app's `[[goModule]]` tags are not included |
 | `version` | `kind = "app"` released | the new version, such as `1.2.3` |
-| `tags` | a release happened | every pushed tag, one per line |
+| `tags` | a release happened | every pushed tag, one per line, an app's `[[goModule]]` tags after its own |
 
 The release outputs are written as soon as the atomic push succeeds, so a later failure (the GitHub Release or a publish) still reports the tags that exist; a run that stops before the push writes `released=false`. `gala release --resume` writes the same outputs again for the tags at `HEAD` (only the `--package` ones in a monorepo) once it has confirmed they are on the remote, before it creates releases or publishes, so a step that dispatches on `released == 'true'` runs again for a release the failed run already reported: make the dispatched workflow safe to repeat, or keep resume out of a job that has such a step. A failure to write `GITHUB_OUTPUT` only warns and never changes the exit code. `plan` and `--dry-run` write nothing.
 

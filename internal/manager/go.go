@@ -51,6 +51,13 @@ func (g *goManager) SetVersion(string, semver.Version) error { return nil }
 // CheckVersion enforces "fail before the tag": a module path must carry
 // /v<N> once the next major is 2 or higher.
 func (g *goManager) CheckVersion(dir string, v semver.Version) error {
+	return CheckGoModuleVersion(dir, v)
+}
+
+// CheckGoModuleVersion reports an error when the module in dir cannot be
+// released as v: from major 2 on, Go resolves a tag only when the module path
+// ends in /v<major>.
+func CheckGoModuleVersion(dir string, v semver.Version) error {
 	if v.Major < 2 {
 		return nil
 	}
