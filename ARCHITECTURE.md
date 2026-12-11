@@ -4,11 +4,9 @@ gala is a single Go binary that turns Conventional Commits into a release. It pl
 
 The release steps are ordered so that when something fails, you can see what state you're in and fix it. Every check that can run before the first write does. All the git work finishes before any registry publish. A failed tag or push is undone locally, and a failure after the push is finished with `gala release --resume` or by hand, from the exact state the failure message prints.
 
-## What gala is not
+## Scope
 
-- It isn't a recovery tool. A failed publish stops and prints the manual commands.
-- It isn't a dependency-graph tool. Monorepo packages are declared rather than discovered, and they publish in declaration order.
-- It isn't a service. It runs once per invocation, in CI or locally.
+gala owns one release per invocation: it runs once, in CI or locally, and exits. Monorepo packages are declared in the config rather than discovered, and they publish in declaration order, so gala never builds a dependency graph. Nothing retries on its own either. When a step after the push fails, gala stops and prints the state, and `gala release --resume` or the printed commands finish the job.
 
 ## Major components
 
@@ -18,7 +16,7 @@ The entry point. It parses flags and the `plan`, `release`, `version`, and `help
 
 ### [internal/release](internal/release)
 
-Builds the plan and runs the steps: read-only checks, the per-package plan, live preflights, writes, commit, tag, atomic push, branch sync, GitHub Release, and publish. `plan.go` computes bumps and entries, `checks.go` has the checks that run before any write, `exec.go` does the writes and pushes, `hooks.go` runs the `preRelease` and `postBump` commands, checks the version files, and writes the workflow outputs, and `format.go` renders the plan output.
+Builds the plan and runs the steps: read-only checks, the per-package plan, live preflights, writes, commit, tag, atomic push, branch sync, GitHub Release, and publish. `run.go` holds `Run`, which picks the steps for each mode, and `options.go` reads what it needs from the environment (`GITHUB_TOKEN` or `GH_TOKEN`, `GITHUB_OUTPUT`). `plan.go` computes bumps and entries, `checks.go` has the checks that run before any write, and `exec.go` does the writes and pushes. `hooks.go` runs the `preRelease` and `postBump` commands, checks the version files, and writes the workflow outputs. `resume.go` finishes a release whose tags are already pushed, and `format.go` renders the plan output.
 
 ### [internal/config](internal/config)
 
@@ -38,7 +36,9 @@ Wraps the `git` command line behind an injectable runner. Reads put `--end-of-op
 
 ### [internal/manager](internal/manager)
 
-One adapter each for Go, npm, Cargo, PyPI (`uv`), and NuGet (`dotnet`), plus `none` (`none.go`) for any other ecosystem, where tags and version files carry the version. Each one reads the manifest version, writes it back, refreshes the lockfile through the tool that owns it, runs its preflight, and publishes. TOML manifests are edited line by line (`toledit.go`), JSON version files by the byte range of one string value (`jsonedit.go`), and .NET project files by element value (`nuget.go`), so comments and ordering survive. `versionfile.go` reads and writes version files (by JSON or TOML key, or by a regular expression for any other text) and plans the lockfile refreshes for the ones that are manifests. A monorepo package can use its own adapter, so one release can drive several ecosystems.
+One adapter each for Go, npm, Cargo, PyPI (`uv`), and NuGet (`dotnet`), plus `none` (`none.go`) for any other package manager, where tags and version files carry the version. Each one reads the manifest version, writes it back, refreshes the lockfile through the tool that owns it, runs its preflight, and publishes. A monorepo package can use its own adapter, so one release can drive several package managers.
+
+TOML manifests are edited line by line (`toledit.go`), JSON version files by the byte range of one string value (`jsonedit.go`), and .NET project files by element value (`nuget.go`), so comments and ordering survive. `versionfile.go` reads and writes version files (by JSON or TOML key, or by a regular expression for any other text) and plans the lockfile refreshes for the ones that are manifests.
 
 ### [internal/changelog](internal/changelog)
 
@@ -51,6 +51,10 @@ Creates GitHub Releases through a single REST endpoint using `net/http`, and par
 ### [internal/gittest](internal/gittest)
 
 Test support that builds real git repositories in temporary directories, optionally with a bare file-path remote, so tests exercise real pushes without a network.
+
+### [npm](npm)
+
+The npm distribution. `build.sh` cross-compiles one binary for each platform in `platforms.json` into its own `@alfpricot/gala-<os>-<arch>` package and stamps the version into every `package.json`, the `@alfpricot/gala` wrapper's included. The wrapper's launcher, `bin/gala.js`, finds the platform package npm installed and runs its binary. `node --test` checks that the manifests under `packages/` and the wrapper's `optionalDependencies` agree with `platforms.json`.
 
 ## External systems and data flow
 
@@ -65,7 +69,7 @@ The main path goes `cmd/gala` → `release.Run` → read git history and tags �
 - Release commits carry a skip-ci marker in the body, which keeps `release.yml` from triggering itself again.
 - Stable-tag selection only looks at reachable tags (`git tag --merged HEAD`) and ignores prerelease tags on purpose.
 - Version writes to TOML are section-and-key line edits and never go through a marshaller. A commented fixture test guards this.
-- Version writes to .NET project files replace only the `<Version>` and `<PackageVersion>` values, found by byte offset, and never re-serialize the XML. gala checks the version MSBuild evaluates before and after the write, and checks every packed `.nupkg` against the released version before anything is pushed.
+- Version writes to .NET project files replace only the `<Version>` and `<PackageVersion>` values, found by byte offset, and never re-serialize the XML. gala checks the version MSBuild evaluates before and after the write, and checks every packed `.nupkg` against the released version before `dotnet nuget push` runs.
 - Lockfiles are refreshed through their owning tool (`npm install --package-lock-only`, `cargo update --workspace`, `uv lock`) and never edited by hand.
 - Changed-file scoping for a monorepo uses one batched `git log --name-only` over the union range plus one rev-list per package. It never spawns a process per commit.
 - The push is atomic (branch and tags land together or not at all), and the `syncBranch` push is never forced.
@@ -83,6 +87,7 @@ The main path goes `cmd/gala` → `release.Run` → read git history and tags �
 | --- | --- |
 | `cmd/gala/` | CLI entry point, flag parsing, help text |
 | `internal/` | All library packages listed above |
+| `npm/` | The npm wrapper, per-platform package manifests, build script, and their tests |
 | `.gala.toml` | gala's own release configuration |
 | `justfile` | Local build and check recipes |
 | `.github/workflows/` | `verify.yml` and `release.yml` |
