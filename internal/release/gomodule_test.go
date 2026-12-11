@@ -108,8 +108,8 @@ func TestGoModulesTaggedWithTheAppRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lines := strings.Split(strings.TrimRight(info, "\n"), "\n"); len(lines) != 2 || lines[0] != lines[1] || strings.TrimSpace(lines[0]) != "tag" {
-		t.Errorf("a module tag must be annotated like the app's tag: %q", info)
+	if lines := strings.Split(strings.TrimRight(info, "\n"), "\n"); len(lines) != 2 || lines[0] != lines[1] || lines[0] != "tag ## 0.1.0 (2026-10-27)" {
+		t.Errorf("a module tag must be annotated with the release header like the app's tag: %q", info)
 	}
 
 	data, err := os.ReadFile(outputs)

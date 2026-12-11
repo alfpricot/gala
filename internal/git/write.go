@@ -26,12 +26,16 @@ func (g *Repo) Commit(subject, body string) error {
 	return err
 }
 
-// TagAnnotated creates an annotated tag with the given message.
+// TagAnnotated creates an annotated tag with the given message. The message
+// is a changelog header such as "## 1.2.0 (2026-10-27)", and git's default
+// cleanup mode strips every line starting with # as a comment, which would
+// leave the tag empty; --cleanup=whitespace keeps those lines and only trims
+// surrounding whitespace.
 func (g *Repo) TagAnnotated(name, message string) error {
 	if strings.HasPrefix(name, "-") {
 		return fmt.Errorf("refusing to create a tag whose name starts with -: %q", name)
 	}
-	_, err := g.Run("tag", "-a", name, "-m", message)
+	_, err := g.Run("tag", "-a", "--cleanup=whitespace", name, "-m", message)
 	return err
 }
 
