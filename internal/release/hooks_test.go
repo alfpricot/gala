@@ -202,3 +202,16 @@ func TestReleaseFailureReportsReleasedFalse(t *testing.T) {
 		}
 	})
 }
+
+// TestHookEnvListsGoModuleTags: GALA_TAGS is every tag the release creates, so
+// an app's [[goModule]] tags follow its own tag.
+func TestHookEnvListsGoModuleTags(t *testing.T) {
+	app := &PackagePlan{Name: "grammars", NextTag: "v1.3.0", ModuleTags: []string{"dataweave/v1.3.0", "raml/v1.3.0"}}
+	env := hookEnv([]*PackagePlan{app}, app)
+	if want := "GALA_TAGS=v1.3.0 dataweave/v1.3.0 raml/v1.3.0"; env[0] != want {
+		t.Errorf("env[0] = %q, want %q", env[0], want)
+	}
+	if !slicesContain(env, "GALA_TAG=v1.3.0") {
+		t.Errorf("GALA_TAG stays the app's own tag: %q", env)
+	}
+}

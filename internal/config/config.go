@@ -51,6 +51,7 @@ type Package struct {
 	TagPrefix    string
 	Manager      ManagerName
 	Publish      bool
+	MinorOnZero  bool
 	VersionFiles []VersionFile
 	Hooks
 }
@@ -104,9 +105,12 @@ func (h Hooks) MatchesPostBumpPath(p string) bool {
 
 // Config is a validated config file.
 type Config struct {
-	Kind            Kind
-	Manager         ManagerName // "" in a monorepo whose packages each name one
-	Publish         bool
+	Kind    Kind
+	Manager ManagerName // "" in a monorepo whose packages each name one
+	Publish bool
+	// MinorOnZero makes a breaking change on a 0.x version bump the minor, which
+	// is how 0.x versions signal a break, instead of releasing 1.0.0.
+	MinorOnZero     bool
 	GitHubRelease   bool
 	ReleaseBranches []string
 	SyncBranch      string
@@ -115,6 +119,10 @@ type Config struct {
 	Remote          string
 	Packages        []Package
 	VersionFiles    []VersionFile // app only
+	// GoModules lists the Go modules an app carries besides its manager, as
+	// repository-relative directories ("." for the root). Each one is tagged
+	// at the release commit under the name Go resolves it from.
+	GoModules []string // app only
 	Hooks
 	// HookTimeout ends a preRelease or postBump command that runs longer; zero
 	// means no limit.
@@ -131,6 +139,7 @@ type packageFile struct {
 	TagPrefix     string            `toml:"tagPrefix"`
 	Manager       string            `toml:"manager"`
 	Publish       *bool             `toml:"publish"`
+	MinorOnZero   *bool             `toml:"minorOnZero"`
 	VersionFiles  []versionFileFile `toml:"versionFile"`
 	PreRelease    []string          `toml:"preRelease"`
 	PostBump      []string          `toml:"postBump"`
@@ -144,6 +153,11 @@ type versionFileFile struct {
 	Pattern string `toml:"pattern"`
 }
 
+// goModuleFile is one [[goModule]] table as written.
+type goModuleFile struct {
+	Path string `toml:"path"`
+}
+
 // file mirrors the config file — gala.toml and .gala.toml share one schema.
 // Pointers distinguish "absent" from an explicit false, because two defaults
 // (githubRelease, syncBranch) are not the zero value.
@@ -151,6 +165,7 @@ type file struct {
 	Kind            string            `toml:"kind"`
 	Manager         string            `toml:"manager"`
 	Publish         *bool             `toml:"publish"`
+	MinorOnZero     *bool             `toml:"minorOnZero"`
 	GitHubRelease   *bool             `toml:"githubRelease"`
 	ReleaseBranches []string          `toml:"releaseBranches"`
 	SyncBranch      *string           `toml:"syncBranch"`
@@ -159,6 +174,7 @@ type file struct {
 	Remote          string            `toml:"remote"`
 	Packages        []packageFile     `toml:"package"`
 	VersionFiles    []versionFileFile `toml:"versionFile"`
+	GoModules       []goModuleFile    `toml:"goModule"`
 	PreRelease      []string          `toml:"preRelease"`
 	PostBump        []string          `toml:"postBump"`
 	PostBumpPaths   []string          `toml:"postBumpPaths"`
@@ -213,6 +229,7 @@ func Load(path string) (*Config, error) {
 	}
 
 	cfg.Publish = f.Publish != nil && *f.Publish
+	cfg.MinorOnZero = f.MinorOnZero != nil && *f.MinorOnZero
 
 	cfg.GitHubRelease = true
 	if f.GitHubRelease != nil {
@@ -312,6 +329,14 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%s: top-level [[versionFile]] is only valid for kind = \"app\"; "+
 			"a monorepo package lists its own as [[package.versionFile]]", path)
 	}
+	if cfg.Kind == KindApp {
+		if cfg.GoModules, err = goModules(path, f.GoModules); err != nil {
+			return nil, err
+		}
+	} else if len(f.GoModules) > 0 {
+		return nil, fmt.Errorf("%s: [[goModule]] is only valid for kind = \"app\"; "+
+			"a monorepo declares a Go module as a [[package]] with manager = \"go\"", path)
+	}
 	if cfg.Hooks, err = hooks(path, "", ".", f.PreRelease, f.PostBump, f.PostBumpPaths); err != nil {
 		return nil, err
 	}
@@ -341,11 +366,11 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// loadPackage resolves one [[package]]: its manager and publish setting fall
-// back to the top level, and its version files and postBumpPaths are given
-// relative to the package directory.
+// loadPackage resolves one [[package]]: its manager, publish, and minorOnZero
+// settings fall back to the top level, and its version files and postBumpPaths
+// are given relative to the package directory.
 func (c *Config) loadPackage(source string, p packageFile) (Package, error) {
-	pkg := Package{Path: p.Path, Name: p.Name, TagPrefix: p.TagPrefix, Manager: c.Manager, Publish: c.Publish}
+	pkg := Package{Path: p.Path, Name: p.Name, TagPrefix: p.TagPrefix, Manager: c.Manager, Publish: c.Publish, MinorOnZero: c.MinorOnZero}
 	if p.Manager != "" {
 		m, err := managerName(p.Manager)
 		if err != nil {
@@ -355,6 +380,9 @@ func (c *Config) loadPackage(source string, p packageFile) (Package, error) {
 	}
 	if p.Publish != nil {
 		pkg.Publish = *p.Publish
+	}
+	if p.MinorOnZero != nil {
+		pkg.MinorOnZero = *p.MinorOnZero
 	}
 	var err error
 	if pkg.VersionFiles, err = c.versionFiles(source, p.Path, p.VersionFiles); err != nil {
@@ -532,9 +560,61 @@ func SplitCommand(line string) ([]string, error) {
 	return argv, nil
 }
 
+// goModules validates [[goModule]] entries and returns their cleaned,
+// repository-relative paths. Two modules whose tags would share a name (foo
+// and foo/v2 both tag as foo/vX.Y.Z) are refused, since one tag cannot
+// describe two modules.
+func goModules(source string, in []goModuleFile) ([]string, error) {
+	var out []string
+	byPrefix := map[string]string{}
+	for i, m := range in {
+		if strings.TrimSpace(m.Path) == "" {
+			return nil, fmt.Errorf("%s: [[goModule]] #%d is missing the required key \"path\"", source, i+1)
+		}
+		clean, ok := repoPath(filepath.ToSlash(m.Path))
+		if !ok {
+			return nil, fmt.Errorf("%s: goModule path %q must be a relative path inside the repository", source, m.Path)
+		}
+		prefix := GoTagPrefix(clean)
+		if other, dup := byPrefix[prefix]; dup {
+			if other == clean {
+				return nil, fmt.Errorf("%s: duplicate goModule path %q", source, clean)
+			}
+			return nil, fmt.Errorf("%s: goModule paths %q and %q would both be tagged %sX.Y.Z", source, other, clean, prefix)
+		}
+		byPrefix[prefix] = clean
+		out = append(out, clean)
+	}
+	return out, nil
+}
+
+// GoTagPrefix is the tag prefix Go resolves a module in directory dir from:
+// the directory itself (plain "v" at the repository root), with a trailing
+// major-version directory dropped, because Go maps module example.com/m/foo/v2
+// to tags foo/v2.x.y, not foo/v2/v2.x.y.
+func GoTagPrefix(dir string) string {
+	if base := path.Base(dir); majorDirRe.MatchString(base) {
+		dir = path.Dir(dir)
+	}
+	if dir == "." {
+		return "v"
+	}
+	return dir + "/v"
+}
+
+// majorDirRe matches a Go major-version directory such as v2 or v10.
+var majorDirRe = regexp.MustCompile(`^v([2-9]|[1-9][0-9]+)$`)
+
 // Validate checks the filesystem facts that need the repository root: every
-// declared package must point at a real directory.
+// declared package must point at a real directory, and every declared Go
+// module at a directory holding a go.mod.
 func (c *Config) Validate(root string) error {
+	for _, m := range c.GoModules {
+		gomod := filepath.Join(root, filepath.FromSlash(m), "go.mod")
+		if _, err := os.Stat(gomod); err != nil {
+			return fmt.Errorf("%s: goModule path %q has no go.mod: %w", c.Source, m, err)
+		}
+	}
 	for _, p := range c.Packages {
 		dir := filepath.Join(root, filepath.FromSlash(p.Path))
 		info, err := os.Stat(dir)
