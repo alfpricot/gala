@@ -6,7 +6,7 @@ The release steps are ordered so that when something fails, you can see what sta
 
 ## Scope
 
-gala owns one release per invocation: it runs once, in CI or locally, and exits. Monorepo packages are declared in the config rather than discovered, and they publish in declaration order, so gala never builds a dependency graph. Nothing retries on its own either. When a step after the push fails, gala stops and prints the state, and `gala release --resume` or the printed commands finish the job.
+gala owns one release per invocation: it runs once, in CI or locally, and exits. Monorepo packages are declared in the config rather than discovered, and they publish in declaration order, so gala never builds a dependency graph. Nothing retries on its own either. When a GitHub Release or a publish fails, gala stops and prints the state, and `gala release --resume` or the printed commands finish the job. A rejected branch sync only warns with the merge command to run.
 
 ## Major components
 
