@@ -1,6 +1,6 @@
 # Configuration
 
-Every `gala.toml` key with its default, monorepo examples (including one that mixes ecosystems), extra version files, hook commands, Cargo workspaces, Python projects, Go modules in an app, choosing a layout, and workflow outputs.
+Every `gala.toml` key with its default, monorepo examples (including one that mixes package managers), extra version files, hook commands, Cargo workspaces, Python projects, Go modules in an app, choosing a layout, and workflow outputs.
 
 Put `gala.toml` or `.gala.toml` at the repository root. You need exactly one of them: if both exist, gala reports an error rather than picking one. `--config` overrides the lookup. A key gala doesn't recognize is a hard error, so a typo can't quietly leave you on the default.
 
